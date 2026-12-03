@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRODIGY_CS_05 | Network Packet Analyzer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="page-header">
+      <div>
+        <span class="badge">PRODIGY_CS_05 • TASK 05</span>
+        <h1>Authorized Network Packet Analyzer</h1>
+        <p class="subtitle">Prodigy Infotech Cyber Security Internship • Passive Scapy Traffic Inspection</p>
+      </div>
+      <div id="capturePill" class="capture-pill state-idle">
+        <span class="dot"></span>
+        <span id="captureStateText">IDLE</span>
+      </div>
+    </header>
+
+    <section class="notice-banner">
+      <strong>Ethical & Permission Notice:</strong> Capture only on networks and interfaces you are authorized to monitor.
+      Live capture on Windows requires <strong>Npcap</strong> and <strong>Administrator privileges</strong>. This tool performs
+      passive inspection only—no packet injection, ARP spoofing, MitM, or TLS decryption—and automatically redacts sensitive tokens.
+    </section>
+
+    <section class="card controls-card">
+      <h2>Capture Configuration</h2>
+      <div class="controls-grid">
+        <div class="field-group">
+          <label for="ifaceSelect">Authorized Network Interface</label>
+          <select id="ifaceSelect">
+            <option value="">Loading interfaces...</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="maxPackets">Max Packets (1–500)</label>
+          <input type="number" id="maxPackets" min="1" max="500" value="100" />
+        </div>
+        <div class="field-group">
+          <label for="durationSec">Max Duration (1–120s)</label>
+          <input type="number" id="durationSec" min="1" max="120" value="30" />
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <button type="button" id="startBtn" class="btn btn-primary">Start Capture</button>
+        <button type="button" id="stopBtn" class="btn btn-danger" disabled>Stop Capture</button>
+        <button type="button" id="demoBtn" class="btn btn-cyan">Load Synthetic Demo Trace</button>
+        <a id="exportCsvBtn" class="btn btn-secondary" href="/api/export">Export CSV</a>
+        <button type="button" id="clearBtn" class="btn btn-secondary">Clear Results</button>
+      </div>
+
+      <div id="statusFeedback" class="status-banner status-info">
+        Select an authorized interface and click Start Capture, or load the offline Synthetic Demo Trace.
+      </div>
+    </section>
+
+    <section class="stats-grid">
+      <div class="card stat-card">
+        <span class="stat-label">Captured Packets</span>
+        <strong id="statTotalPackets" class="stat-value">0</strong>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Filtered Visible</span>
+        <strong id="statFilteredPackets" class="stat-value">0</strong>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Total Bytes (Filtered)</span>
+        <strong id="statTotalBytes" class="stat-value">0 B</strong>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Protocol Distribution</span>
+        <div id="protoSummary" class="proto-pills">None</div>
+      </div>
+    </section>
+
+    <section class="card filter-card">
+      <h2>Packet Filters</h2>
+      <div class="filter-grid">
+        <div class="field-group">
+          <label for="filterProtocol">Protocol</label>
+          <select id="filterProtocol">
+            <option value="ALL">ALL</option>
+            <option value="TCP">TCP</option>
+            <option value="UDP">UDP</option>
+            <option value="ICMP">ICMP</option>
+            <option value="DNS">DNS</option>
+            <option value="HTTP">HTTP</option>
+            <option value="HTTPS/TLS">HTTPS/TLS</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="filterSrcIp">Source IP Filter</label>
+          <input type="text" id="filterSrcIp" placeholder="e.g., 192.168.1.10" />
+        </div>
+        <div class="field-group">
+          <label for="filterDstIp">Destination IP Filter</label>
+          <input type="text" id="filterDstIp" placeholder="e.g., 8.8.8.8" />
+        </div>
+      </div>
+    </section>
+
+    <section class="workspace-grid">
+      <article class="card table-card">
+        <h2>Live Packet Table (Click Row for Details)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Timestamp</th>
+                <th>Source IP</th>
+                <th>Destination IP</th>
+                <th>Protocol</th>
+                <th>Src Port</th>
+                <th>Dst Port</th>
+                <th>Size</th>
+              </tr>
+            </thead>
+            <tbody id="packetTableBody">
+              <tr>
+                <td colspan="8" class="empty-cell">No packets captured yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card details-card">
+        <h2>Selected Packet Details</h2>
+        <div id="packetDetails" class="details-box">
+          Click any packet row in the table to inspect extracted headers and redacted payload summary.
+        </div>
+      </article>
+    </section>
+  </div>
+
+  <script>
+    const ifaceSelect = document.getElementById("ifaceSelect");
+    const maxPackets = document.getElementById("maxPackets");
+    const durationSec = document.getElementById("durationSec");
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const demoBtn = document.getElementById("demoBtn");
+    const exportCsvBtn = document.getElementById("exportCsvBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const statusFeedback = document.getElementById("statusFeedback");
+    const capturePill = document.getElementById("capturePill");
+    const captureStateText = document.getElementById("captureStateText");
+
+    const filterProtocol = document.getElementById("filterProtocol");
+    const filterSrcIp = document.getElementById("filterSrcIp");
+    const filterDstIp = document.getElementById("filterDstIp");
+
+    const statTotalPackets = document.getElementById("statTotalPackets");
+    const statFilteredPackets = document.getElementById("statFilteredPackets");
+    const statTotalBytes = document.getElementById("statTotalBytes");
+    const protoSummary = document.getElementById("protoSummary");
+    const packetTableBody = document.getElementById("packetTableBody");
+    const packetDetails = document.getElementById("packetDetails");
+
+    let pollHandle = null;
+
+    function setStatus(text, kind = "info") {
+      statusFeedback.textContent = text;
+      statusFeedback.className = `status-banner status-${kind}`;
+    }
+
+    function buildFilterQuery() {
+      const params = new URLSearchParams({
+        protocol: filterProtocol.value,
+        src_ip: filterSrcIp.value.trim(),
+        dst_ip: filterDstIp.value.trim(),
+      });
+      return params.toString();
+    }
+
+    function renderState(state) {
+      const capturing = Boolean(state.capturing);
+      capturePill.className = capturing ? "capture-pill state-active" : "capture-pill state-idle";
+      captureStateText.textContent = capturing ? "CAPTURING" : "IDLE";
+      startBtn.disabled = capturing;
+      stopBtn.disabled = !capturing;
+
+      if (capturing && !pollHandle) {
+        pollHandle = setInterval(fetchPackets, 1000);
+      } else if (!capturing && pollHandle) {
+        clearInterval(pollHandle);
+        pollHandle = null;
+      }
+
+      statTotalPackets.textContent = String(state.total_captured || 0);
+      statFilteredPackets.textContent = String(state.filtered_count || 0);
+      const stats = state.statistics || {};
+      statTotalBytes.textContent = `${stats.total_bytes || 0} B`;
+
+      const counts = stats.protocol_counts || {};
+      const keys = Object.keys(counts);
+      protoSummary.innerHTML = "";
+      if (keys.length === 0) {
+        protoSummary.textContent = "None";
+      } else {
+        keys.forEach((proto) => {
+          const span = document.createElement("span");
+          span.className = "proto-tag";
+          span.textContent = `${proto}: ${counts[proto]}`;
+          protoSummary.appendChild(span);
+        });
+      }
+
+      exportCsvBtn.href = `/api/export?${buildFilterQuery()}`;
+
+      packetTableBody.innerHTML = "";
+      const packets = state.packets || [];
+      if (packets.length === 0) {
+        packetTableBody.innerHTML = '<tr><td colspan="8" class="empty-cell">No packets match the current filters.</td></tr>';
+        return;
+      }
+
+      packets.forEach((pkt) => {
+        const tr = document.createElement("tr");
+        const cells = [
+          pkt.index,
+          pkt.timestamp ? pkt.timestamp.slice(11, 23) + "Z" : "-",
+          pkt.src_ip,
+          pkt.dst_ip,
+          pkt.protocol,
+          pkt.src_port ?? "-",
+          pkt.dst_port ?? "-",
+          `${pkt.size_bytes} B`,
+        ];
+        cells.forEach((val) => {
+          const td = document.createElement("td");
+          td.textContent = String(val);
+          tr.appendChild(td);
+        });
+        tr.addEventListener("click", () => {
+          packetDetails.textContent = JSON.stringify(pkt, null, 2);
+        });
+        packetTableBody.appendChild(tr);
+      });
+    }
+
+    async function loadInterfaces() {
+      try {
+        const res = await fetch("/api/interfaces");
+        const data = await res.json();
+        ifaceSelect.innerHTML = "";
+        const list = data.interfaces || [];
+        if (list.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "No capture interfaces detected (install Npcap or use Demo Trace)";
+          ifaceSelect.appendChild(opt);
+          return;
+        }
+        list.forEach((iface) => {
+          const opt = document.createElement("option");
+          opt.value = iface.id;
+          opt.textContent = iface.label;
+          ifaceSelect.appendChild(opt);
+        });
+      } catch (_) {
+        ifaceSelect.innerHTML = '<option value="">Unable to query interfaces</option>';
+      }
+    }
+
+    async function fetchPackets() {
+      try {
+        const res = await fetch(`/api/packets?${buildFilterQuery()}`);
+        const state = await res.json();
+        renderState(state);
+      } catch (_) {}
+    }
+
+    startBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          interface: ifaceSelect.value,
+          max_packets: Number(maxPackets.value),
+          duration_seconds: Number(durationSec.value),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(data.error || "Unable to start capture.", "error");
+        return;
+      }
+      setStatus(data.message, "success");
+      renderState(data.state);
+    });
+
+    stopBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/stop", { method: "POST" });
+      const data = await res.json();
+      setStatus(data.message, "info");
+      renderState(data.state);
+    });
+
+    demoBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/demo", { method: "POST" });
+      const data = await res.json();
+      setStatus(data.message, "success");
+      renderState(data.state);
+    });
+
+    clearBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/clear", { method: "POST" });
+      const data = await res.json();
+      packetDetails.textContent = "Click any packet row in the table to inspect extracted headers and redacted payload summary.";
+      setStatus(data.message, "info");
+      renderState(data.state);
+    });
+
+    [filterProtocol, filterSrcIp, filterDstIp].forEach((el) => {
+      el.addEventListener("input", fetchPackets);
+      el.addEventListener("change", fetchPackets);
+    });
+
+    loadInterfaces();
+    fetchPackets();
+  </script>
+</body>
+</html>
